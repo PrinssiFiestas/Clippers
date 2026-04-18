@@ -1,0 +1,109 @@
+desc: Clippers
+tags: distortion
+author: Lorenzo Fiestas
+
+slider1: 0   <0,   100, 0.05> Wet Input HPF Cutoff
+slider2: 0   <-40, 40,  0.05> Wet Input Gain
+slider3: 0   <-40, 40,  0.05> Wet Output Gain
+slider4: 0   <-40, 40,  0.05> Dry Blend
+slider5: 100 <0,   100, 0.05> Blend Out LPF Cutoff
+slider6: 0   <0, 1, 1{None, Blunter, Logistic, Asinh, Atan, Atan limited, Hard, Half Hard, Half Blunter}> Type
+slider7: 1   <0, 1, 1{Mono, Stereo}> Channel Mode
+
+in_pin:left input
+in_pin:right input
+out_pin:left output
+out_pin:right output
+
+//=================================================
+@init
+ext_tail_size = -1;
+
+@slider
+
+//exp scale
+hpf_cutoff_lin = 16+slider1*1.20103;
+lpf_cutoff_lin = 16+slider5*1.20103;
+hpf_cutoff = min(floor(exp(hpf_cutoff_lin*log(1.059))*8.17742), 20000);
+lpf_cutoff = min(floor(exp(lpf_cutoff_lin*log(1.059))*8.17742), 20000);
+
+//coeff
+lp_cut = 2*$pi*lpf_cutoff;
+lp_n = 1/(lp_cut+ 3*srate);
+lp_b1 = (3*srate - lp_cut)*lp_n;
+lp_a0 = lp_cut*lp_n;
+hp_cut = 2*$pi*hpf_cutoff;
+hp_n = 1/(hp_cut+ 3*srate);
+hp_b1 = (3*srate - hp_cut)*hp_n;
+hp_a0 = hp_cut*hp_n;
+
+// Gain
+ingain  = slider2 > -40 ? 10^(slider2/20) : 0;
+outgain = slider3 > -40 ? 10^(slider3/20) : 0;
+drygain = slider4 > -40 ? 10^(slider4/20) : 0;
+
+type = slider6;
+channel_mode = slider7;
+
+//=================================================
+@sample
+
+channel_mode == 0 ? ( // Mono
+    in = ingain*(spl0+spl1)/2;
+    hp_lp_out = 2*in*hp_a0 + hp_lp_out*hp_b1;
+    x = slider1 == 0 ? in : in - hp_lp_out;
+) : ( // Stereo
+    inl = ingain*spl0;
+    inr = ingain*spl1;
+    hp_lp_outl = 2*inl*hp_a0 + hp_lp_outl*hp_b1;
+    hp_lp_outr = 2*inr*hp_a0 + hp_lp_outr*hp_b1;
+    xl = slider1 == 0 ? inl : inl - hp_lp_outl;
+    xr = slider1 == 0 ? inr : inr - hp_lp_outr;
+);
+
+function clip(x)
+(
+    type == 0 ? ( // None
+        y = x;
+    ) : type == 1 ? ( // Blunter
+        x *= 1.2;
+        x = x < -1 ? -1 : x > 1 ? 1 : x;
+        y = 2*(1 - abs(x)/2)*x;
+    ) : type == 2 ? ( // Logistic
+        x *= 2.25;
+        y = -2. / (1. + exp(2.3*x)) + 1.;
+        y *= .95;
+    ) : type == 3 ? ( // Asinh
+        x *= 4.75;
+        y = .5*log(x + sqrt(x*x + 1));
+    ) : type == 4 ? ( // Atan
+        y = .8*atan(3.*x)
+    ) : type == 5 ? ( // Atan limited
+        x = x < -1 ? -1 : x > 1 ? 1 : x;
+        y = .8*atan(3.*x);
+    ) : type == 6 ? ( // Hard
+        x *= 1.5;
+        x = x < -1 ? -1 : x > 1 ? 1 : x;
+        y = 1.1*x;
+    ) : type == 7 ? ( // Half Hard
+        x *= 1.8;
+        x = x < 1 ? x : 1;
+        y = x;
+    ) : ( // Half Blunter
+        y = x < 0 ? 2*x : x < 1 ? 2*x - abs(x)*x : 1;
+    );
+);
+
+channel_mode == 0 ? ( // Mono
+    y = outgain*clip(x) + drygain*(spl0+spl1)/2;
+    lp_out = slider5 == 100 ? .5*y : y*lp_a0 + lp_out*lp_b1;
+    spl0 = spl1 = 2*lp_out;
+) : ( // Stereo
+    yl = outgain*clip(xl) + drygain*spl0;
+    yr = outgain*clip(xr) + drygain*spl1;
+    lp_outl = slider5 == 100 ? yl : 2*yl*lp_a0 + lp_outl*lp_b1;
+    lp_outr = slider5 == 100 ? yr : 2*yr*lp_a0 + lp_outr*lp_b1;
+    spl0 = lp_outl;
+    spl1 = lp_outr;
+);
+
